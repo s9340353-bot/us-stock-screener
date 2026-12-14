@@ -161,7 +161,15 @@ def backfill(client, cache_dir, calendar_days=730, end=None, force=False, log=pr
         if not force and load_cached(cache_dir, date) is not None:
             skipped += 1
             continue
-        bars = fetch_and_cache(client, cache_dir, date, force=force)
+        try:
+            bars = fetch_and_cache(client, cache_dir, date, force=force)
+        except MassiveError as e:
+            # Free plan: today's data is NOT_AUTHORIZED until end of day.
+            # Skip that date (do not cache) and continue with what we have.
+            if "NOT_AUTHORIZED" in str(e) or "before end of day" in str(e):
+                log(f"[backfill] {date}: skipped (not yet available on free plan)")
+                continue
+            raise
         fetched += 1
         if not bars:
             empty += 1
