@@ -1,0 +1,8 @@
+# 美股篩選網站 — 分鐘K代理 Worker
+name = "us-stock-screener-proxy"
+main = "src/index.js"
+compatibility_date = "2026-01-01"
+
+# MASSIVE_API_KEY 不要寫在這裡！
+# 用 secret 設定:  npx wrangler secret put MASSIVE_API_KEY
+# 本機開發: 在 worker/.dev.vars 寫 MASSIVE_API_KEY=... (已 gitignore)

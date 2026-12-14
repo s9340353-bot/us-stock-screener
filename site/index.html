@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="zh-Hant" data-theme="dark" data-colors="us">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>美股篩選</title>
+<link rel="stylesheet" href="assets/style.css">
+<script>
+/* 部署時可在此填入 Cloudflare Worker 網址（分鐘K代理），例如 https://xxx.workers.dev
+   也可用網址參數 ?worker=https://... 覆寫。留空則分鐘K顯示提示。 */
+window.SCREENER_WORKER_URL = "";
+</script>
+</head>
+<body>
+<header id="topbar">
+  <div class="brand">📈 美股篩選</div>
+  <div id="dataStatus" class="data-status">資料載入中…</div>
+  <div class="top-actions">
+    <button id="btnTheme" title="深淺色切換">🌙 深色</button>
+    <button id="btnColors" title="漲跌顏色切換">綠漲紅跌</button>
+    <button id="btnFilterDrawer" class="only-mobile">篩選</button>
+  </div>
+</header>
+<div id="demoBanner" class="demo-banner" hidden>⚠️ 示範資料，尚未接真實資料 — 以下股票與數值為種子產生的示意內容，不可作為投資依據。</div>
+
+<main id="layout">
+  <section id="leftPane">
+    <div class="toolbar">
+      <div class="segmented" id="viewSwitch" role="tablist">
+        <button data-view="list" class="active">清單</button>
+        <button data-view="cards">小走勢圖</button>
+        <button data-view="chart">大K線</button>
+      </div>
+      <input id="searchBox" type="search" placeholder="搜尋代號／公司名稱">
+      <label class="inline-label">小圖期間
+        <select id="sparkRange">
+          <option value="21">1M</option>
+          <option value="63" selected>3M</option>
+          <option value="126">6M</option>
+          <option value="252">1Y</option>
+        </select>
+      </label>
+      <label class="check-inline"><input type="checkbox" id="onlyFav"> ★ 只看自選</label>
+      <span id="resultCount" class="result-count"></span>
+      <span class="spacer"></span>
+      <button id="btnCopySymbols">複製代號</button>
+      <button id="btnExportCsv">匯出 CSV</button>
+    </div>
+
+    <div id="listView" class="view">
+      <div class="list-head" id="listHead"></div>
+      <div id="listScroll" class="list-scroll"><div id="listSpacer" class="list-spacer"></div></div>
+      <div id="listEmpty" class="empty" hidden>沒有符合條件的股票。試著放寬條件，或清除部分篩選。</div>
+    </div>
+
+    <div id="cardsView" class="view" hidden>
+      <div id="cardsGrid" class="cards-grid"></div>
+      <div id="cardsEmpty" class="empty" hidden>沒有符合條件的股票。</div>
+      <button id="btnMoreCards" class="more-btn" hidden>載入更多</button>
+    </div>
+
+    <div id="chartView" class="view" hidden>
+      <div id="chartHeader" class="chart-header"></div>
+      <div class="toolbar chart-toolbar">
+        <div class="segmented" id="tfSwitch">
+          <button data-tf="D" class="active">日K</button>
+          <button data-tf="W">周K</button>
+          <button data-tf="M">月K</button>
+          <button data-tf="5">5分</button>
+          <button data-tf="15">15分</button>
+          <button data-tf="60">60分</button>
+        </div>
+        <div class="segmented" id="rangeSwitch">
+          <button data-range="21">1M</button>
+          <button data-range="63">3M</button>
+          <button data-range="126">6M</button>
+          <button data-range="252" class="active">1Y</button>
+          <button data-range="504">2Y</button>
+          <button data-range="0">全部</button>
+        </div>
+        <label class="check-inline"><input type="checkbox" id="indMA" checked> MA</label>
+        <label class="check-inline"><input type="checkbox" id="indBB"> 布林</label>
+        <label class="check-inline"><input type="checkbox" id="indVol" checked> 量</label>
+        <label class="check-inline"><input type="checkbox" id="indMACD" checked> MACD</label>
+        <label class="check-inline"><input type="checkbox" id="indRSI" checked> RSI</label>
+        <label class="inline-label">比較
+          <select id="compareSel"><option value="">無</option><option value="SPY">SPY</option><option value="QQQ">QQQ</option></select>
+        </label>
+        <button id="btnBackList">← 回清單</button>
+      </div>
+      <div id="ohlcReadout" class="ohlc-readout">移動滑鼠查看 OHLC</div>
+      <div id="chartWrap" class="chart-wrap">
+        <canvas id="bigChart"></canvas>
+        <div id="chartMsg" class="chart-msg" hidden></div>
+      </div>
+      <div id="chartNote" class="chart-note"></div>
+    </div>
+  </section>
+
+  <div id="divider" title="拖曳調整左右比例"></div>
+
+  <aside id="rightPane">
+    <div class="filter-head">
+      <h2>篩選條件</h2>
+      <span id="filterCount" class="result-count"></span>
+      <button id="btnCloseDrawer" class="only-mobile">✕</button>
+    </div>
+
+    <div class="filter-section">
+      <h3>預設範本</h3>
+      <div id="presetGrid" class="preset-grid"></div>
+      <p class="hint">範本套用後仍可逐項調整；「小型股連跌反轉」為你的核心策略。</p>
+    </div>
+
+    <div class="filter-section">
+      <h3>股票範圍</h3>
+      <div class="universe">
+        <label class="check-inline"><input type="checkbox" id="uniStock" checked> 普通股</label>
+        <label class="check-inline"><input type="checkbox" id="uniEtf"> ETF</label>
+        <label class="check-inline"><input type="checkbox" id="uniAdr" checked> ADR</label>
+      </div>
+      <div class="universe">
+        <label class="inline-label">交易所
+          <select id="uniExchange"><option value="">全部</option><option>NYSE</option><option>NASDAQ</option><option>AMEX</option></select>
+        </label>
+        <label class="inline-label">產業
+          <select id="uniSector"><option value="">全部</option></select>
+        </label>
+      </div>
+    </div>
+
+    <div class="filter-section">
+      <h3>已啟用條件 <span class="hint">（分組邏輯）</span></h3>
+      <div class="group-logic-row">
+        <span>組與組之間：</span>
+        <div class="segmented small" id="groupLogicSwitch">
+          <button data-gl="AND" class="active">AND 全部</button>
+          <button data-gl="OR">OR 任一</button>
+        </div>
+        <button id="btnAddGroup">＋分組</button>
+        <button id="btnClearAll">清除全部</button>
+      </div>
+      <div id="groupsBox"></div>
+      <div id="missingInfo" class="hint"></div>
+    </div>
+
+    <div class="filter-section">
+      <h3>加入條件</h3>
+      <p class="hint">點項目加入目前選取的分組；MA／EMA／RSI／N日漲跌／連漲連跌可自訂天數與週期，其餘為快照標準參數。</p>
+      <div id="catalogBox"></div>
+    </div>
+
+    <div class="filter-section">
+      <h3>我的組合</h3>
+      <div class="combo-row">
+        <input id="comboName" type="text" placeholder="組合名稱">
+        <button id="btnSaveCombo">儲存</button>
+        <button id="btnShare">複製分享連結</button>
+      </div>
+      <div id="comboList"></div>
+    </div>
+  </aside>
+</main>
+<div id="drawerBackdrop" hidden></div>
+<div id="toast" hidden></div>
+<script src="assets/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,29 @@
+# 資料管線原始快取 (Actions 用 cache 保存，不進 repo)
+data_cache/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# 環境變數與金鑰 (絕不 commit)
+.env
+.env.*
+!.env.example
+.dev.vars
+*.key
+*.pem
+
+# Node / Wrangler
+node_modules/
+.wrangler/
+dist/
+
+# 編輯器 / 系統
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# 注意: site/data/ 是管線產出，GitHub Pages 需要，刻意不 ignore
