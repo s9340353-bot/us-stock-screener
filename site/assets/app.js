@@ -1216,5 +1216,6 @@ async function init() {
     applyFilters();
   }
   setView(state.view === 'chart' ? 'list' : state.view);
+  requestAnimationFrame(() => renderResults());
 }
 document.addEventListener('DOMContentLoaded', init);
