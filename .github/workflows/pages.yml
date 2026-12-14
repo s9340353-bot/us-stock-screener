@@ -1,0 +1,52 @@
+name: Deploy Pages
+
+# 把 site/ 部署到 GitHub Pages。
+# 觸發: push main (程式變更)、Update data workflow 完成 (資料更新)、手動。
+# 注意: update-data 用 GITHUB_TOKEN push 的 commit 不會觸發 push workflow，
+# 所以這裡用 workflow_run 接它的完成事件；checkout 時要抓 main 最新版，
+# 才包含剛 commit 的 site/data。
+
+on:
+  push:
+    branches: [main]
+  workflow_run:
+    workflows: ["Update data"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    # workflow_run 觸發時，只在 Update data 成功後部署
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # workflow_run 時抓 main 最新 commit (含剛更新的資料)；其他觸發用預設
+          ref: ${{ github.event_name == 'workflow_run' && 'main' || github.sha }}
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload site artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

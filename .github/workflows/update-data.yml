@@ -1,0 +1,102 @@
+name: Update data
+
+# 資料管線排程: 跑 scripts/build_snapshot.py 產出 site/data/，有變更才 commit 回 repo。
+# commit 後由 pages.yml (workflow_run) 重新部署 GitHub Pages。
+#
+# 時區說明 (cron 一律 UTC):
+#   美股盤中 09:30-16:00 ET
+#     夏令 (EDT, UTC-4): 13:30-20:00 UTC
+#     冬令 (EST, UTC-5): 14:30-21:00 UTC
+#   cron 無法跟著夏令/冬令切換，所以盤中排程涵蓋 13:00-21:30 UTC，
+#   兩季都會多跑幾次盤前/盤後；管線應做增量更新、無新資料就無變更、不 commit。
+#   另外排盤後兩次 (22:15 與隔日 02:15 UTC) 確保當日盤後資料抓齊。
+#
+# 誠實限制:
+#   - Massive 免費方案是盤後資料，盤中每 30 分更新到的仍是前一交易日資料，
+#     排程保留是為了日後升級付費/換來源時不用改架構，網站會標示資料日期。
+#   - GitHub Actions 排程不保證準時，尖峰時可能延遲數分鐘到數十分鐘，
+#     甚至偶爾被跳過；不要把這個排程當即時行情。
+#   - 公開 repo 若 60 天無活動，GitHub 會停用排程；本 workflow 的資料 commit
+#     本身就是活動，正常運作下不會被停。
+
+on:
+  schedule:
+    # 盤中每 30 分 (涵蓋夏令+冬令的盤中時段)，週一到週五
+    - cron: "*/30 13-21 * * 1-5"
+    # 盤後主更新 (美東收盤後約 1-2 小時，依季節而定)
+    - cron: "15 22 * * 1-5"
+    # 盤後備援 (隔日凌晨 UTC = 美東晚間)，補抓晚公布的盤後資料
+    - cron: "15 2 * * 2-6"
+  workflow_dispatch:
+    inputs:
+      backfill_days:
+        description: "回補曆日數 (首次建置填 730 約 2 年；日常增量填 10)"
+        required: false
+        default: "5"
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-data
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    # 首次 backfill 2 年約 504 個交易日，Massive 免費 5 calls/min，
+    # grouped daily 一天一請求約需 100 分鐘，加上 SEC/FINRA 與計算，給足時間。
+    timeout-minutes: 350
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # data_cache/ 保存已抓的原始資料 (行情/SEC/FINRA)，避免每次重抓、
+      # 也避免 backfill 中斷後從頭來。cache 不可變，所以 key 帶 run_id，
+      # 用 restore-keys 取最近一份。
+      - name: Restore data cache
+        uses: actions/cache@v4
+        with:
+          path: data_cache
+          key: us-stock-data-cache-${{ github.run_id }}
+          restore-keys: |
+            us-stock-data-cache-
+
+      - name: Build snapshot
+        env:
+          MASSIVE_API_KEY: ${{ secrets.MASSIVE_API_KEY }}
+          # SEC EDGAR 要求可識別的 User-Agent (格式: 名稱 email)，
+          # 請在 repo Secrets 新增 SEC_USER_AGENT；未設定時管線應自行給預設值。
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+          BACKFILL_DAYS: ${{ inputs.backfill_days || '10' }}
+        run: |
+          if [ "${BACKFILL_DAYS}" -gt 30 ]; then
+            python scripts/massive.py backfill --days "${BACKFILL_DAYS}"
+          else
+            python scripts/massive.py incremental --days "${BACKFILL_DAYS}"
+          fi
+          # 基本面靠 SEC 快取增量；籌碼(Form4)較重，只在首次回補或
+          # 每日 02 UTC 備援排程跑，其餘時段沿用上一版快照的籌碼欄位。
+          if [ "${BACKFILL_DAYS}" -gt 30 ] || [ "$(date -u +%H)" = "02" ]; then
+            python scripts/build_snapshot.py --fundamentals --chips
+          else
+            python scripts/build_snapshot.py --fundamentals
+          fi
+
+      - name: Commit data if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add site/data
+          if git diff --cached --quiet; then
+            echo "site/data 無變更，不 commit"
+          else
+            git commit -m "data: update snapshot $(date -u +%Y-%m-%dT%H:%MZ)"
+            git push
+          fi
