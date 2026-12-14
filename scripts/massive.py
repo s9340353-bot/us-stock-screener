@@ -170,9 +170,9 @@ def backfill(client, cache_dir, calendar_days=730, end=None, force=False, log=pr
     return {"fetched": fetched, "skipped": skipped, "empty": empty}
 
 
-def incremental(client, cache_dir, days=7, end=None, force=False, log=print):
+def incremental(client, cache_dir, calendar_days=7, end=None, force=False, log=print):
     """Fetch only the most recent N calendar days (daily pipeline use)."""
-    return backfill(client, cache_dir, calendar_days=days, end=end, force=force, log=log)
+    return backfill(client, cache_dir, calendar_days=calendar_days, end=end, force=force, log=log)
 
 
 def load_all_cached(cache_dir) -> dict:
