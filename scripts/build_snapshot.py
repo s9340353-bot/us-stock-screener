@@ -24,6 +24,7 @@ import math
 import os
 import random
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -162,6 +163,11 @@ def build_real(args) -> dict:
     if args.chips:
         short = fund.fetch_finra_short_interest(sec, shares_out_map)
         inst = fund.fetch_13f_holdings_by_symbol(sec)
+        # Insider (Form 4) fetching is per-company and can take hours for the
+        # full universe; cap it so the job finishes and caches progress.
+        insider_deadline = time.monotonic() + float(
+            os.environ.get("CHIPS_TIME_BUDGET_SEC", "1200"))
+        insider_done = 0
         for meta in universe:
             sym = meta["symbol"]
             chip: dict = {}
@@ -176,10 +182,11 @@ def build_real(args) -> dict:
                     if prev:
                         chip["inst_change_pct"] = (shares / prev - 1) * 100.0
             info = cik_map.get(sym.replace(".", "-")) or cik_map.get(sym)
-            if info and meta["type"] != "etf":
+            if info and meta["type"] != "etf" and time.monotonic() < insider_deadline:
                 txns = fund.fetch_insider_transactions(sec, info["cik"])
                 chip["insider_net_30d"] = fund.insider_net(txns, 30)
                 chip["insider_net_90d"] = fund.insider_net(txns, 90)
+                insider_done += 1
             if chip:
                 chips_by_symbol[sym] = chip
 
